@@ -50,6 +50,11 @@ config IP_NF_IPTABLES
 
 if IP_NF_IPTABLES
 
+config LTQ_IPQOS_IPT_NF_OPT
+	bool "optimized iptables path"
+	help
+	  Put basic routing path and iptables codes into same code section.
+
 # The matches.
 config IP_NF_MATCH_AH
 	tristate '"ah" match support'

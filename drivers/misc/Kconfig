@@ -527,6 +527,11 @@ config SRAM
 	  the genalloc API. It is supposed to be used for small on-chip SRAM
 	  areas found on many SoCs.
 
+config SPHAIRON_PLATFORM
+	tristate "Sphairon platform abstraction driver"
+	default n
+	depends on GPIOLIB && OF
+
 source "drivers/misc/c2port/Kconfig"
 source "drivers/misc/eeprom/Kconfig"
 source "drivers/misc/cb710/Kconfig"

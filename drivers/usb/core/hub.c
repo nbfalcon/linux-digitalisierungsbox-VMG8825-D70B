@@ -2383,10 +2383,10 @@ int usb_new_device(struct usb_device *udev)
 		goto fail;
 	dev_dbg(&udev->dev, "udev %d, busnum %d, minor = %d\n",
 			udev->devnum, udev->bus->busnum,
-			(((udev->bus->busnum-1) * 128) + (udev->devnum-1)));
+			(((udev->bus->busnum-1) * 32) + (udev->devnum-1)));
 	/* export the usbdev device-node for libusb */
 	udev->dev.devt = MKDEV(USB_DEVICE_MAJOR,
-			(((udev->bus->busnum-1) * 128) + (udev->devnum-1)));
+			(((udev->bus->busnum-1) * 32) + (udev->devnum-1)));
 
 	/* Tell the world! */
 	announce_device(udev);
@@ -4127,7 +4127,7 @@ hub_port_init (struct usb_hub *hub, struct usb_device *udev, int port1,
 		udev->ttport = hdev->ttport;
 	} else if (udev->speed != USB_SPEED_HIGH
 			&& hdev->speed == USB_SPEED_HIGH) {
-		if (!hub->tt.hub) {
+		if (hdev->parent && !hub->tt.hub) {
 			dev_err(&udev->dev, "parent hub has no TT\n");
 			retval = -EINVAL;
 			goto fail;

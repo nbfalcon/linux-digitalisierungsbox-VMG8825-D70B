@@ -72,7 +72,15 @@
 
 #include <linux/crc32.h>
 #include <linux/slab.h>
+#include <linux/device.h>
 #include "ubifs.h"
+
+static void ubifs_ro_mode_uevent(struct ubifs_info *c)
+{
+	char *envp[] = { "EVENT=RO_MOUNT", NULL };
+
+	kobject_uevent_env(&c->bdi.dev->kobj, KOBJ_CHANGE, envp);
+}
 
 /**
  * ubifs_ro_mode - switch UBIFS to read read-only mode.
@@ -87,6 +95,7 @@ void ubifs_ro_mode(struct ubifs_info *c, int err)
 		c->vfs_sb->s_flags |= MS_RDONLY;
 		ubifs_warn("switched to read-only mode, error %d", err);
 		dump_stack();
+		ubifs_ro_mode_uevent(c);
 	}
 }
 

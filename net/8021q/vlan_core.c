@@ -5,6 +5,11 @@
 #include <linux/export.h>
 #include "vlan.h"
 
+#if defined(CONFIG_LTQ_ETH_OAM) || defined(CONFIG_LTQ_ETH_OAM_MODULE)
+/* Support for ethernet OAM with VLAN */
+#include <net/ltq_eth_oam_handler.h>
+#endif
+
 bool vlan_do_receive(struct sk_buff **skbp)
 {
 	struct sk_buff *skb = *skbp;
@@ -58,6 +63,14 @@ bool vlan_do_receive(struct sk_buff **skbp)
 	if (skb->pkt_type == PACKET_MULTICAST)
 		rx_stats->rx_multicast++;
 	u64_stats_update_end(&rx_stats->syncp);
+
+#if defined(CONFIG_LTQ_ETH_OAM) || defined(CONFIG_LTQ_ETH_OAM_MODULE)
+	if (skb->protocol == 0x8902) {
+		 if(fp_ltq_eth_oam_dev != NULL) {
+			 skb->dev = fp_ltq_eth_oam_dev();
+		 }
+	}
+#endif
 
 	return true;
 }

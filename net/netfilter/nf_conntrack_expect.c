@@ -46,6 +46,9 @@ void nf_ct_unlink_expect_report(struct nf_conntrack_expect *exp,
 	struct nf_conn_help *master_help = nfct_help(exp->master);
 	struct net *net = nf_ct_exp_net(exp);
 
+	if(!master_help) {
+		return;
+	}
 	NF_CT_ASSERT(master_help);
 	NF_CT_ASSERT(!timer_pending(&exp->timeout));
 
@@ -322,6 +325,9 @@ static int nf_ct_expect_insert(struct nf_conntrack_expect *exp)
 	/* two references : one for hash insert, one for the timer */
 	atomic_add(2, &exp->use);
 
+	if(!master_help) {
+		return 0;
+	}
 	hlist_add_head(&exp->lnode, &master_help->expectations);
 	master_help->expecting[exp->class]++;
 
@@ -348,6 +354,9 @@ static void evict_oldest_expect(struct nf_conn *master,
 {
 	struct nf_conn_help *master_help = nfct_help(master);
 	struct nf_conntrack_expect *exp, *last = NULL;
+
+	if(!master_help)
+		return;
 
 	hlist_for_each_entry(exp, &master_help->expectations, lnode) {
 		if (exp->class == new->class)
@@ -505,6 +514,7 @@ static int exp_seq_show(struct seq_file *s, void *v)
 	struct nf_conntrack_helper *helper;
 	struct hlist_node *n = v;
 	char *delim = "";
+	struct nf_conn_help *nfc =NULL;
 
 	expect = hlist_entry(n, struct nf_conntrack_expect, hnode);
 
@@ -532,7 +542,10 @@ static int exp_seq_show(struct seq_file *s, void *v)
 	if (expect->flags & NF_CT_EXPECT_USERSPACE)
 		seq_printf(s, "%sUSERSPACE", delim);
 
-	helper = rcu_dereference(nfct_help(expect->master)->helper);
+	nfc = nfct_help(expect->master);
+	if(nfc == NULL)
+		return 0;
+	helper = rcu_dereference(nfc->helper);
 	if (helper) {
 		seq_printf(s, "%s%s", expect->flags ? " " : "", helper->name);
 		if (helper->expect_policy[expect->class].name)

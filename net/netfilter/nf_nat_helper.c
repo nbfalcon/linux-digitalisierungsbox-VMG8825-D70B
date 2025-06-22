@@ -41,8 +41,14 @@ adjust_tcp_sequence(u32 seq,
 {
 	enum ip_conntrack_dir dir = CTINFO2DIR(ctinfo);
 	struct nf_conn_nat *nat = nfct_nat(ct);
-	struct nf_nat_seq *this_way = &nat->seq[dir];
+	struct nf_nat_seq *this_way = NULL;
 
+	if(nat != NULL)
+		this_way = &nat->seq[dir];
+
+	if(this_way == NULL) {
+		return;
+	}
 	pr_debug("adjust_tcp_sequence: seq = %u, sizediff = %d\n",
 		 seq, sizediff);
 
@@ -80,6 +86,9 @@ s16 nf_nat_get_offset(const struct nf_conn *ct,
 		return 0;
 
 	this_way = &nat->seq[dir];
+	if(this_way == NULL) {
+		return 0;
+	}
 	spin_lock_bh(&nf_nat_seqofs_lock);
 	offset = after(seq, this_way->correction_pos)
 		 ? this_way->offset_after : this_way->offset_before;

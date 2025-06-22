@@ -887,6 +887,8 @@ int cfg80211_change_iface(struct cfg80211_registered_device *rdev,
 			/* not happening */
 			break;
 		case NL80211_IFTYPE_P2P_DEVICE:
+		case NL80211_IFTYPE_OCB:
+		case NL80211_IFTYPE_NAN:
 			WARN_ON(1);
 			break;
 		}
@@ -1219,6 +1221,11 @@ int cfg80211_can_use_iftype_chan(struct cfg80211_registered_device *rdev,
 	bool radar_required;
 	int i, j;
 
+	pr_debug("%s: iftype=%u, chanmode=%u, "
+	       "radar_detect=0x%02x, center_freq=%hu\n",
+	       (wdev && wdev->netdev) ? wdev->netdev->name : "(null)", iftype, chanmode,
+	       radar_detect, chan ? chan->center_freq : 0);
+
 	ASSERT_RTNL();
 	lockdep_assert_held(&rdev->devlist_mtx);
 
@@ -1276,6 +1283,8 @@ int cfg80211_can_use_iftype_chan(struct cfg80211_registered_device *rdev,
 	}
 
 	list_for_each_entry(wdev_iter, &rdev->wdev_list, list) {
+		pr_debug("wdev_iter=%s\n", wdev_iter->netdev->name);
+
 		if (wdev_iter == wdev)
 			continue;
 		if (wdev_iter->iftype == NL80211_IFTYPE_P2P_DEVICE) {
@@ -1310,8 +1319,11 @@ int cfg80211_can_use_iftype_chan(struct cfg80211_registered_device *rdev,
 				if (!used_channels[i] || used_channels[i] == ch)
 					break;
 
-			if (i == CFG80211_MAX_NUM_DIFFERENT_CHANNELS)
+			if (i == CFG80211_MAX_NUM_DIFFERENT_CHANNELS) {
+				pr_debug("Max number of different "
+				       "channels reached\n");
 				return -EBUSY;
+			}
 
 			if (used_channels[i] == NULL) {
 				used_channels[i] = ch;
@@ -1330,6 +1342,9 @@ int cfg80211_can_use_iftype_chan(struct cfg80211_registered_device *rdev,
 
 	if (total == 1 && !radar_detect)
 		return 0;
+
+	pr_debug("total=%u, n_iface_combinations=%u\n",
+	       total, rdev->wiphy.n_iface_combinations);
 
 	for (i = 0; i < rdev->wiphy.n_iface_combinations; i++) {
 		const struct ieee80211_iface_combination *c;
@@ -1361,8 +1376,11 @@ int cfg80211_can_use_iftype_chan(struct cfg80211_registered_device *rdev,
 			}
 		}
 
-		if (radar_detect && !(c->radar_detect_widths & radar_detect))
+		if (radar_detect && !(c->radar_detect_widths & radar_detect)) {
+			pr_debug("combination %u, radar detect_widths 0x%02x",
+			       i, c->radar_detect_widths);
 			goto cont;
+		}
 
 		/*
 		 * Finally check that all iftypes that we're currently
@@ -1370,8 +1388,11 @@ int cfg80211_can_use_iftype_chan(struct cfg80211_registered_device *rdev,
 		 * aren't then we can't use this combination and have
 		 * to continue to the next.
 		 */
-		if ((all_iftypes & used_iftypes) != used_iftypes)
+		if ((all_iftypes & used_iftypes) != used_iftypes) {
+			pr_debug("all_iftypes 0x%02x, used_iftypes 0x%02x",
+			       all_iftypes, used_iftypes);
 			goto cont;
+		}
 
 		/*
 		 * This combination covered all interface types and
@@ -1383,6 +1404,7 @@ int cfg80211_can_use_iftype_chan(struct cfg80211_registered_device *rdev,
 		kfree(limits);
 	}
 
+	pr_debug("No suitable interface combination found\n");
 	return -EBUSY;
 }
 

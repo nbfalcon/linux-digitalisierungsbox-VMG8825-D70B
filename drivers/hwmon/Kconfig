@@ -1556,4 +1556,11 @@ config SENSORS_ATK0110
 
 endif # ACPI
 
+config LTQ_SPDMON
+	tristate "Speed monitor support"
+	default m
+	depends on SOC_GRX500
+	---help---
+		Speed monitor of Lantiq SOC
+
 endif # HWMON

@@ -145,6 +145,7 @@ static char *ramdisk_execute_command;
  */
 unsigned int reset_devices;
 EXPORT_SYMBOL(reset_devices);
+EXPORT_SYMBOL(saved_command_line);
 
 static int __init set_reset_devices(char *str)
 {

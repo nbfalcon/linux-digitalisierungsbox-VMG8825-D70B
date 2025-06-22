@@ -292,6 +292,16 @@ extern unsigned int nf_conntrack_max;
 extern unsigned int nf_conntrack_hash_rnd;
 void init_nf_conntrack_hash_rnd(void);
 
+#if defined(CONFIG_LTQ_PPA_API) || defined(CONFIG_LTQ_PPA_API_MODULE)
+uint32_t get_hash_from_ct(const struct nf_conn *ct,
+			  uint8_t dir,
+			  struct nf_conntrack_tuple* tuple);
+int get_hash_from_skb(struct sk_buff *skb,
+		      unsigned char pf,
+		      uint32_t *u32_hash,
+		      struct nf_conntrack_tuple* tuple );
+#endif
+
 #define NF_CT_STAT_INC(net, count)	  __this_cpu_inc((net)->ct.stat->count)
 #define NF_CT_STAT_INC_ATOMIC(net, count) this_cpu_inc((net)->ct.stat->count)
 

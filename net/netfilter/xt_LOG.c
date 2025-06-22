@@ -462,6 +462,8 @@ log_packet_common(struct sbuff *m,
 			sb_add(m, "PHYSOUT=%s ", physoutdev->name);
 	}
 #endif
+
+	sb_add(m, "PRIO=%u ", skb->priority);
 }
 
 

@@ -19,7 +19,33 @@
 #include <linux/skbuff.h>
 #include <linux/if_vlan.h>
 #include <linux/netfilter_bridge.h>
+
+#ifdef CONFIG_LTQ_IPQOS_BRIDGE_EBT_IMQ
+#include <linux/netfilter_bridge/ebt_imq.h>
+extern int nf_ebt_queue(struct sk_buff *skb);
+#endif
+
 #include "br_private.h"
+
+#ifdef CONFIG_BOOST_MARK
+/*Hook to mark skb for device prioritization */
+extern int32_t (*dev_boost_hook)(struct sk_buff *);
+#endif
+
+#if defined(CONFIG_LTQ_PPA_API) || defined(CONFIG_LTQ_PPA_API_MODULE)
+  #include <net/ppa_api.h>
+#endif
+
+#ifdef CONFIG_LTQ_MCAST_SNOOPING
+#define IS_MCAST_ADDR 0x1
+#endif
+
+#ifdef CONFIG_LANTIQ_MCAST_HELPER_MODULE
+void (*five_tuple_br_info_ptr)(struct sk_buff *skb) = NULL;
+EXPORT_SYMBOL(five_tuple_br_info_ptr);
+int mch_br_capture_pkt=0;
+EXPORT_SYMBOL(mch_br_capture_pkt);
+#endif
 
 static int deliver_clone(const struct net_bridge_port *prev,
 			 struct sk_buff *skb,
@@ -32,6 +58,9 @@ static inline int should_deliver(const struct net_bridge_port *p,
 {
 	return (((p->flags & BR_HAIRPIN_MODE) || skb->dev != p->dev) &&
 		br_allowed_egress(p->br, nbp_get_vlan_info(p), skb) &&
+#ifdef CONFIG_OFFLOAD_FWD_MARK
+		(!skb->offload_fwd_mark || (BR_INPUT_SKB_CB(skb)->offload_fwd_mark != p->offload_fwd_mark)) &&
+#endif
 		p->state == BR_STATE_FORWARDING);
 }
 
@@ -40,8 +69,11 @@ static inline unsigned int packet_length(const struct sk_buff *skb)
 	return skb->len - (skb->protocol == htons(ETH_P_8021Q) ? VLAN_HLEN : 0);
 }
 
-int br_dev_queue_push_xmit(struct sk_buff *skb)
+int __ebt_optimized br_dev_queue_push_xmit(struct sk_buff *skb)
 {
+	#ifdef CONFIG_LTQ_IPQOS_BRIDGE_EBT_IMQ
+	int retval = -1;
+	#endif
 	/* ip_fragment doesn't copy the MAC header */
 	if (nf_bridge_maybe_copy_header(skb) ||
 	    (packet_length(skb) > skb->dev->mtu && !skb_is_gso(skb))) {
@@ -49,15 +81,35 @@ int br_dev_queue_push_xmit(struct sk_buff *skb)
 	} else {
 		skb_push(skb, ETH_HLEN);
 		br_drop_fake_rtable(skb);
+
+#ifdef CONFIG_BOOST_MARK
+	if (dev_boost_hook != NULL) {
+		dev_boost_hook(skb);
+	}
+#endif
+
+#if (defined(CONFIG_LTQ_PPA_API) || defined(CONFIG_LTQ_PPA_API_MODULE)) && (defined( CONFIG_LTQ_BRIDGE_LEARNING))
+	if (ppa_hook_session_bradd_fn != NULL)
+		ppa_hook_session_bradd_fn(skb, NULL, PPA_F_BRIDGED_SESSION);
+#endif
+		#ifdef CONFIG_LTQ_IPQOS_BRIDGE_EBT_IMQ
+			if (skb->imq_flags & IMQ_F_ENQUEUE) {
+				retval = nf_ebt_queue(skb);
+			}
+			if (retval < 0) {
 		dev_queue_xmit(skb);
+	}
+		#else
+			dev_queue_xmit(skb);
+		#endif
 	}
 
 	return 0;
 }
 
-int br_forward_finish(struct sk_buff *skb)
+int __ebt_optimized br_forward_finish(struct sk_buff *skb)
 {
-	return NF_HOOK(NFPROTO_BRIDGE, NF_BR_POST_ROUTING, skb, NULL, skb->dev,
+	return BR_HOOK(NFPROTO_BRIDGE, NF_BR_POST_ROUTING, skb, NULL, skb->dev,
 		       br_dev_queue_push_xmit);
 
 }
@@ -80,11 +132,11 @@ static void __br_deliver(const struct net_bridge_port *to, struct sk_buff *skb)
 		return;
 	}
 
-	NF_HOOK(NFPROTO_BRIDGE, NF_BR_LOCAL_OUT, skb, NULL, skb->dev,
+	BR_HOOK(NFPROTO_BRIDGE, NF_BR_LOCAL_OUT, skb, NULL, skb->dev,
 		br_forward_finish);
 }
 
-static void __br_forward(const struct net_bridge_port *to, struct sk_buff *skb)
+static void __ebt_optimized __br_forward(const struct net_bridge_port *to, struct sk_buff *skb)
 {
 	struct net_device *indev;
 
@@ -97,11 +149,22 @@ static void __br_forward(const struct net_bridge_port *to, struct sk_buff *skb)
 	if (!skb)
 		return;
 
+#ifdef CONFIG_LANTIQ_MCAST_HELPER_MODULE
+	/* Send five tuple info to mcast helper */
+	if(mch_br_capture_pkt == 1){
+		if(ip_hdr(skb)->protocol == 17){
+			if(five_tuple_br_info_ptr != NULL){
+				five_tuple_br_info_ptr(skb);
+			}
+		}
+	}
+#endif
+
 	indev = skb->dev;
 	skb->dev = to->dev;
 	skb_forward_csum(skb);
 
-	NF_HOOK(NFPROTO_BRIDGE, NF_BR_FORWARD, skb, indev, skb->dev,
+	BR_HOOK(NFPROTO_BRIDGE, NF_BR_FORWARD, skb, indev, skb->dev,
 		br_forward_finish);
 }
 
@@ -117,9 +180,9 @@ void br_deliver(const struct net_bridge_port *to, struct sk_buff *skb)
 }
 
 /* called with rcu_read_lock */
-void br_forward(const struct net_bridge_port *to, struct sk_buff *skb, struct sk_buff *skb0)
+void __ebt_optimized br_forward(const struct net_bridge_port *to, struct sk_buff *skb, struct sk_buff *skb0)
 {
-	if (should_deliver(to, skb)) {
+	if (should_deliver(to, skb) && !(to->flags & BR_ISOLATE_MODE)) {
 		if (skb0)
 			deliver_clone(to, skb, __br_forward);
 		else
@@ -162,6 +225,17 @@ static struct net_bridge_port *maybe_deliver(
 	if (!prev)
 		goto out;
 
+#ifdef CONFIG_LTQ_MCAST_SNOOPING
+		if ((bridge_igmp_snooping || bridge_mld_snooping) &&
+			(eth_hdr(skb)->h_dest[0] & IS_MCAST_ADDR) &&
+			(br_selective_flood(prev, skb) == 0)) {
+				prev = p;
+				return p;
+		}
+#endif
+
+
+
 	err = deliver_clone(prev, skb, __packet_hook);
 	if (err)
 		return ERR_PTR(err);
@@ -171,10 +245,11 @@ out:
 }
 
 /* called under bridge lock */
-static void br_flood(struct net_bridge *br, struct sk_buff *skb,
+static void __ebt_optimized br_flood(struct net_bridge *br, struct sk_buff *skb,
 		     struct sk_buff *skb0,
 		     void (*__packet_hook)(const struct net_bridge_port *p,
-					   struct sk_buff *skb))
+					   struct sk_buff *skb),
+		     bool forward)
 {
 	struct net_bridge_port *p;
 	struct net_bridge_port *prev;
@@ -182,6 +257,9 @@ static void br_flood(struct net_bridge *br, struct sk_buff *skb,
 	prev = NULL;
 
 	list_for_each_entry_rcu(p, &br->port_list, list) {
+		if (forward && (p->flags & BR_ISOLATE_MODE))
+			continue;
+
 		prev = maybe_deliver(prev, p, skb, __packet_hook);
 		if (IS_ERR(prev))
 			goto out;
@@ -191,9 +269,27 @@ static void br_flood(struct net_bridge *br, struct sk_buff *skb,
 		goto out;
 
 	if (skb0)
+	{
+	#ifdef CONFIG_LTQ_MCAST_SNOOPING
+		if ((bridge_igmp_snooping || bridge_mld_snooping) &&
+			(eth_hdr(skb)->h_dest[0] & IS_MCAST_ADDR) &&
+			(br_selective_flood(prev, skb) == 0)){}
+//			kfree_skb(skb);
+		else
+	#endif
 		deliver_clone(prev, skb, __packet_hook);
+	}
 	else
+	{
+#ifdef CONFIG_LTQ_MCAST_SNOOPING
+		if ((bridge_igmp_snooping || bridge_mld_snooping) &&
+			(eth_hdr(skb)->h_dest[0] & IS_MCAST_ADDR) &&
+			(br_selective_flood(prev, skb) == 0))
+			kfree_skb(skb);
+		else
+#endif
 		__packet_hook(prev, skb);
+	}
 	return;
 
 out:
@@ -205,14 +301,14 @@ out:
 /* called with rcu_read_lock */
 void br_flood_deliver(struct net_bridge *br, struct sk_buff *skb)
 {
-	br_flood(br, skb, NULL, __br_deliver);
+	br_flood(br, skb, NULL, __br_deliver, false);
 }
 
 /* called under bridge lock */
 void br_flood_forward(struct net_bridge *br, struct sk_buff *skb,
 		      struct sk_buff *skb2)
 {
-	br_flood(br, skb, skb2, __br_forward);
+	br_flood(br, skb, skb2, __br_forward, true);
 }
 
 #ifdef CONFIG_BRIDGE_IGMP_SNOOPING

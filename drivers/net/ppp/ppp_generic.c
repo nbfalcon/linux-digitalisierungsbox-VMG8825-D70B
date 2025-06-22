@@ -53,6 +53,7 @@
 #include <linux/nsproxy.h>
 #include <net/net_namespace.h>
 #include <net/netns/generic.h>
+#include <net/pkt_sched.h>
 
 #define PPP_VERSION	"2.4.2"
 
@@ -86,6 +87,7 @@ struct ppp_file {
 	int		hdrlen;		/* space to leave for headers */
 	int		index;		/* interface unit / channel number */
 	int		dead;		/* unit/channel has been shut down */
+	int		priority;	/* send skb priority */
 };
 
 #define PF_TO_X(pf, X)		container_of(pf, X, file)
@@ -493,6 +495,11 @@ static ssize_t ppp_write(struct file *file, const char __user *buf,
 		goto out;
 	}
 
+	skb->priority = pf->priority;
+#ifdef CONFIG_PPP_DEV_PRIORITY_DEBUGGING
+	pr_crit("PPP: device %d, type %s - send frame with priority %d\n",
+			pf->index, pf->kind == INTERFACE ? "i" : "c", skb->priority);
+#endif
 	skb_queue_tail(&pf->xq, skb);
 
 	switch (pf->kind) {
@@ -629,6 +636,19 @@ static long ppp_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 			err = ppp_disconnect_channel(pch);
 			break;
 
+		case PPPIOCSETPRIORITY:
+			if (get_user(val, p))
+				break;
+			pf->priority = val;
+			err = 0;
+			break;
+
+		case PPPIOCGETPRIORITY:
+			if (put_user(pf->priority, p))
+				break;
+			err = 0;
+			break;
+
 		default:
 			down_read(&pch->chan_sem);
 			chan = pch->chan;
@@ -746,6 +766,19 @@ static long ppp_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 			/* we may be able to transmit more packets now (??) */
 			netif_wake_queue(ppp->dev);
 		}
+		err = 0;
+		break;
+
+	case PPPIOCSETPRIORITY:
+		if (get_user(val, p))
+			break;
+		pf->priority = val;
+		err = 0;
+		break;
+
+	case PPPIOCGETPRIORITY:
+		if (put_user(pf->priority, p))
+			break;
 		err = 0;
 		break;
 
@@ -2286,6 +2319,22 @@ char *ppp_dev_name(struct ppp_channel *chan)
 	return name;
 }
 
+/*
+ * Return the PPP device interface pointer
+ */
+struct net_device *ppp_device(struct ppp_channel *chan)
+{
+	struct channel *pch = chan->ppp;
+	struct net_device *dev = NULL;
+
+	if (pch) {
+		read_lock_bh(&pch->upl);
+		if (pch->ppp && pch->ppp->dev)
+			dev = pch->ppp->dev;
+		read_unlock_bh(&pch->upl);
+	}
+	return dev;
+}
 
 /*
  * Disconnect a channel from the generic layer.
@@ -2317,8 +2366,6 @@ ppp_unregister_channel(struct ppp_channel *chan)
 	spin_lock_bh(&pn->all_channels_lock);
 	list_del(&pch->list);
 	spin_unlock_bh(&pn->all_channels_lock);
-	put_net(pch->chan_net);
-	pch->chan_net = NULL;
 
 	pch->file.dead = 1;
 	wake_up_interruptible(&pch->file.rwait);
@@ -2740,6 +2787,7 @@ static void
 init_ppp_file(struct ppp_file *pf, int kind)
 {
 	pf->kind = kind;
+	pf->priority = CONFIG_PPP_DEV_DEFAULT_PRIORITY;
 	skb_queue_head_init(&pf->xq);
 	skb_queue_head_init(&pf->rq);
 	atomic_set(&pf->refcnt, 1);
@@ -2925,6 +2973,9 @@ ppp_disconnect_channel(struct channel *pch)
  */
 static void ppp_destroy_channel(struct channel *pch)
 {
+	put_net(pch->chan_net);
+	pch->chan_net = NULL;
+
 	atomic_dec(&channel_count);
 
 	if (!pch->file.dead) {
@@ -2982,6 +3033,112 @@ static void *unit_find(struct idr *p, int n)
 	return idr_find(p, n);
 }
 
+#if (defined(CONFIG_LTQ_PPA_API) || defined(CONFIG_LTQ_PPA_API_MODULE))
+
+#if (defined(CONFIG_PPPOL2TP) || defined(CONFIG_PPPOL2TP_MODULE))
+enum {
+	PPPOL2TP_GET_SESSION_ID = 1,
+	PPPOL2TP_GET_TUNNEL_ID,
+	PPPOL2TP_GET_BASEIF,
+	PPPOL2TP_GET_ADDR,
+	PPPOL2TP_GET_DMAC,
+};
+#endif
+
+#if (defined(CONFIG_PPPOE) || defined(CONFIG_PPPOE_MODULE))
+extern int32_t ppa_get_pppoe_info(struct net_device *dev, void *po, uint32_t pppoe_id, void *value);
+#endif
+#if (defined(CONFIG_PPPOATM) || defined(CONFIG_PPPOATM_MODULE))
+struct pppoatm_vcc;
+extern int32_t ppa_get_pppoa_info(struct net_device *dev, void *pvcc, uint32_t pppoa_id, void *value);
+#endif
+#if (defined(CONFIG_PPPOL2TP) || defined(CONFIG_PPPOL2TP_MODULE))
+extern int32_t ppa_get_pppol2tp_info(struct net_device *dev, void *po,
+				     uint32_t pppol2tp_id, void *value);
+#endif
+
+/*it's very unlikely we need lock_kernel here to prevent the device being destroyed*/
+int32_t ppa_ppp_get_info(struct net_device *ppp_dev, uint32_t ppp_info_id, void *value)
+{
+	struct ppp *ppp;
+	struct channel *pch;
+	struct list_head *list;
+	int32_t ret = -EFAULT;
+    struct ppp_net *pn;
+
+	if(unlikely(!ppp_dev || !value)){
+		/* printk("PPP arg error\n"); */
+		return ret;
+	}
+
+    ppp = netdev_priv(ppp_dev);
+
+	if (unlikely(!(ppp_dev->flags & IFF_POINTOPOINT) || !ppp)){
+		/* printk("PPP device in abnormal status!\n"); */
+		return ret;
+	}
+
+	/*check ppp validity */
+
+	if(unlikely(ppp->file.dead || atomic_read(&ppp->file.refcnt) == 0 || !ppp->dev || ppp->n_channels == 0)){
+		/* printk("PPP device is dead, being destroyed!\n"); */
+		goto err_unlockppp;
+	}
+
+	/*don't support multipul link*/
+	if(unlikely(ppp->flags & SC_MULTILINK)){
+		/* printk("Don't support multiple link\n"); */
+		goto err_unlockppp;
+	}
+
+	list = &ppp->channels;
+	if(unlikely(list_empty(list))){
+		/* printk("PPP channel list empty!\n"); */
+		goto err_unlockppp;
+	}
+
+	list = list->next;
+	pch = list_entry(list, struct channel, clist);
+
+	if(unlikely(!pch->chan)){
+		/* printk("PPP cannot get channel!\n"); */
+		goto err_unlockppp;
+	}
+
+    pn = ppp_pernet(pch->chan_net);
+
+
+	if((ppp_info_id & PPA_PPP_MASK) == PPA_PPPOE_ID){
+#if (defined(CONFIG_PPPOE) || defined(CONFIG_PPPOE_MODULE))
+		ret = ppa_get_pppoe_info(ppp_dev, pch->chan->private, ppp_info_id >>PPA_PPP_MASK_LEN, value);
+#endif
+	} else if ((ppp_info_id & PPA_PPP_MASK) == PPA_PPPOL2TP_ID) {
+#if (defined(CONFIG_PPPOL2TP) || defined(CONFIG_PPPOL2TP_MODULE))
+		if ((ppp_info_id >> PPA_PPP_MASK_LEN) == PPPOL2TP_GET_DMAC)
+			ret = ppa_get_pppol2tp_info(ppp_dev, pch->chan->private,
+						    ppp_info_id >> PPA_PPP_MASK_LEN,
+						    (uint8_t *)value);
+		else
+			ret = ppa_get_pppol2tp_info(ppp_dev, pch->chan->private,
+						    ppp_info_id >> PPA_PPP_MASK_LEN,
+						    value);
+#endif
+	}else{
+#if (defined(CONFIG_PPPOATM) || defined(CONFIG_PPPOATM_MODULE))
+		ret = ppa_get_pppoa_info(ppp_dev, pch->chan->private, ppp_info_id >>PPA_PPP_MASK_LEN, value);
+#endif
+	}
+
+	return ret;
+
+
+err_unlockppp:
+
+	return ret;
+}
+EXPORT_SYMBOL(ppa_ppp_get_info);
+
+#endif
 /* Module/initialization stuff */
 
 module_init(ppp_init);
@@ -2993,6 +3150,7 @@ EXPORT_SYMBOL(ppp_unregister_channel);
 EXPORT_SYMBOL(ppp_channel_index);
 EXPORT_SYMBOL(ppp_unit_number);
 EXPORT_SYMBOL(ppp_dev_name);
+EXPORT_SYMBOL(ppp_device);
 EXPORT_SYMBOL(ppp_input);
 EXPORT_SYMBOL(ppp_input_error);
 EXPORT_SYMBOL(ppp_output_wakeup);

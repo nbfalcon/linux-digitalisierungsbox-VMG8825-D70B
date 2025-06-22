@@ -101,6 +101,7 @@ static int get_slot(struct macvlan_dev *vlan, struct macvtap_queue *q)
 
 	/* Should never happen */
 	BUG_ON(1);
+	return -ENODEV;
 }
 
 static int macvtap_set_queue(struct net_device *dev, struct file *file,

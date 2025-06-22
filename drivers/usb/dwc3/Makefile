@@ -17,6 +17,8 @@ ifneq ($(CONFIG_DEBUG_FS),)
 	dwc3-y				+= debugfs.o
 endif
 
+
+
 ##
 # Platform-specific glue layers go here
 #
@@ -33,6 +35,10 @@ endif
 ##
 
 obj-$(CONFIG_USB_DWC3)		+= dwc3-omap.o
+obj-$(CONFIG_USB_DWC3)		+= dwc3-ltq.o
+obj-m				+= ltq-usb-oc.o
+#obj-$(CONFIG_LTQ_CPUFREQ)	+= ltq_usb0_coc_drv.o
+#obj-$(CONFIG_LTQ_CPUFREQ)	+= ltq_usb1_coc_drv.o
 obj-$(CONFIG_USB_DWC3)		+= dwc3-exynos.o
 
 ifneq ($(CONFIG_PCI),)

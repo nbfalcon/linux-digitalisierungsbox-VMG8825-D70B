@@ -30,6 +30,24 @@ EXPORT_SYMBOL_GPL(ebu_lock);
  */
 static struct ltq_soc_info soc_info;
 
+unsigned int ltq_get_cpu_id(void)
+{
+	return soc_info.partnum;
+}
+EXPORT_SYMBOL(ltq_get_cpu_id);
+
+unsigned int ltq_get_soc_type(void)
+{
+	return soc_info.type;
+}
+EXPORT_SYMBOL(ltq_get_soc_type);
+
+unsigned int ltq_get_soc_rev(void)
+{
+	return soc_info.rev;
+}
+EXPORT_SYMBOL(ltq_get_soc_rev);
+
 const char *get_system_type(void)
 {
 	return soc_info.sys_type;
@@ -45,20 +63,32 @@ static void __init prom_init_cmdline(void)
 	char **argv = (char **) KSEG1ADDR(fw_arg1);
 	int i;
 
-	arcs_cmdline[0] = '\0';
-
 	for (i = 0; i < argc; i++) {
 		char *p = (char *) KSEG1ADDR(argv[i]);
 
 		if (CPHYSADDR(p) && *p) {
-			strlcat(arcs_cmdline, p, sizeof(arcs_cmdline));
+			if (strstr(p, "console"))
+				continue;
+
+#if defined(CONFIG_LANTIQ_STRIP_MEM_FROM_FWARGS)
+			if (strstr(p, "mem"))
+				continue;
+			if (strstr(p, "wlanm"))
+				continue;
+			if (strstr(p, "phym"))
+				continue;
+#endif
+
 			strlcat(arcs_cmdline, " ", sizeof(arcs_cmdline));
+			strlcat(arcs_cmdline, p, sizeof(arcs_cmdline));
 		}
 	}
 }
 
 void __init plat_mem_setup(void)
 {
+	struct boot_param_header *bph;
+
 	ioport_resource.start = IOPORT_RESOURCE_START;
 	ioport_resource.end = IOPORT_RESOURCE_END;
 	iomem_resource.start = IOMEM_RESOURCE_START;
@@ -66,16 +96,45 @@ void __init plat_mem_setup(void)
 
 	set_io_port_base((unsigned long) KSEG1);
 
-	/*
-	 * Load the builtin devicetree. This causes the chosen node to be
-	 * parsed resulting in our memory appearing
-	 */
-	__dt_setup_arch(&__dtb_start);
+	if (fw_arg0 == (unsigned long)-2) {
+		bph = (struct boot_param_header *)fw_arg1;
+		if (bph && be32_to_cpu(bph->magic) == OF_DT_HEADER) {
+			pr_err("Using OF DTB provided by firmware (UHI)\n");
+			early_init_devtree(bph);
+			return;
+		}
+	} else {
+		bph = (struct boot_param_header *)fw_arg3;
+		if (bph && be32_to_cpu(bph->magic) == OF_DT_HEADER) {
+			pr_err("Using OF DTB provided by firmware\n");
+			early_init_devtree(bph);
+			return;
+		}
+	}
+
+	bph = initial_boot_params;
+	if (bph && be32_to_cpu(bph->magic) == OF_DT_HEADER) {
+		pr_err("Using appended OF DTB\n");
+		early_init_devtree(bph);
+		prom_init_cmdline();
+		return;
+	}
+
+	bph = (struct boot_param_header *)&__dtb_start;
+	if (bph && be32_to_cpu(bph->magic) == OF_DT_HEADER) {
+		pr_err("Using built-in OF DTB\n");
+		early_init_devtree(bph);
+		prom_init_cmdline();
+		return;
+	}
+
+	panic("device tree not present");
 }
 
 void __init device_tree_init(void)
 {
 	unsigned long base, size;
+	void *fdt_copy;
 
 	if (!initial_boot_params)
 		return;
@@ -83,8 +142,16 @@ void __init device_tree_init(void)
 	base = virt_to_phys((void *)initial_boot_params);
 	size = be32_to_cpu(initial_boot_params->totalsize);
 
-	/* Before we do anything, lets reserve the dt blob */
-	reserve_bootmem(base, size, BOOTMEM_DEFAULT);
+	/* The strings in the flattened tree are referenced directly by the
+	 * device tree, so copy the flattened device tree from init memory
+	 * to regular memory.
+	 */
+	fdt_copy = alloc_bootmem(size);
+	if (!fdt_copy)
+		panic("failed to alloc bootmem for DT");
+
+	memcpy(fdt_copy, initial_boot_params, size);
+	initial_boot_params = fdt_copy;
 
 	unflatten_device_tree();
 }
@@ -97,7 +164,6 @@ void __init prom_init(void)
 		soc_info.name, soc_info.rev_type);
 	soc_info.sys_type[LTQ_SYS_TYPE_LEN - 1] = '\0';
 	pr_info("SoC: %s\n", soc_info.sys_type);
-	prom_init_cmdline();
 
 #if defined(CONFIG_MIPS_MT_SMP)
 	if (register_vsmp_smp_ops())
@@ -116,7 +182,11 @@ int __init plat_of_setup(void)
 		sizeof(of_ids[0].compatible));
 	strncpy(of_ids[1].compatible, "simple-bus",
 		sizeof(of_ids[1].compatible));
-	return of_platform_populate(NULL, of_ids, NULL, NULL);
+	if (of_platform_populate(NULL, of_ids, NULL, NULL))
+		panic("failed to poplate DT");
+	 /* make sure ithat the reset controller is setup early */
+	ltq_rst_init();
+	return 0;
 }
 
 arch_initcall(plat_of_setup);

@@ -27,6 +27,9 @@
 #include <linux/kernel.h>
 
 #include "xfrm_hash.h"
+#if defined(CONFIG_LTQ_PPA_API) || defined(CONFIG_LTQ_PPA_API_MODULE)
+  #include <net/ppa_api.h>
+#endif
 
 /* Each xfrm_state may be linked to two tables:
 
@@ -470,6 +473,7 @@ expired:
 		goto resched;
 	}
 
+
 	err = __xfrm_state_delete(x);
 	if (!err && x->id.spi)
 		km_state_expired(x, 1, 0);
@@ -621,6 +625,7 @@ restart:
 				spin_unlock_bh(&xfrm_state_lock);
 
 				err = xfrm_state_delete(x);
+
 				xfrm_audit_state_delete(x, err ? 0 : 1,
 							audit_info->loginuid,
 							audit_info->sessionid,
@@ -1884,7 +1889,9 @@ void xfrm_state_delete_tunnel(struct xfrm_state *x)
 		struct xfrm_state *t = x->tunnel;
 
 		if (atomic_read(&t->tunnel_users) == 2)
+		{
 			xfrm_state_delete(t);
+                }
 		atomic_dec(&t->tunnel_users);
 		xfrm_state_put(t);
 		x->tunnel = NULL;

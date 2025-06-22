@@ -2709,6 +2709,8 @@ static ssize_t dfs_file_read(struct file *file, char __user *u, size_t count,
 		val = d->tst_rcvry;
 	else if (dent == d->dfs_ro_error)
 		val = c->ro_error;
+	else if (dent == d->dfs_ro_mode_sim)
+		val = 0;
 	else
 		return -EINVAL;
 
@@ -2794,6 +2796,8 @@ static ssize_t dfs_file_write(struct file *file, const char __user *u,
 		d->tst_rcvry = val;
 	else if (dent == d->dfs_ro_error)
 		c->ro_error = !!val;
+	else if (dent == d->dfs_ro_mode_sim && val)
+		ubifs_ro_mode(c, -EIO);
 	else
 		return -EINVAL;
 
@@ -2911,6 +2915,13 @@ int dbg_debugfs_init_fs(struct ubifs_info *c)
 	if (IS_ERR_OR_NULL(dent))
 		goto out_remove;
 	d->dfs_ro_error = dent;
+
+	fname = "ro_mode_sim";
+	dent = debugfs_create_file(fname, S_IRUSR | S_IWUSR, d->dfs_dir, c,
+				   &dfs_fops);
+	if (IS_ERR_OR_NULL(dent))
+		goto out_remove;
+	d->dfs_ro_mode_sim = dent;
 
 	return 0;
 

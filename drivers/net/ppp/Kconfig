@@ -95,6 +95,25 @@ config PPP_MPPE
 	  See http://pptpclient.sourceforge.net/ for information on
 	  configuring PPTP clients and servers to utilize this method.
 
+config PPP_DEV_DEFAULT_PRIORITY
+	int "PPP device default send frame socket buffer priority"
+	depends on PPP
+	default 0
+	---help---
+	  Set kernel character device /dev/ppp generated PPP frame default
+	  skb->priority.
+
+	  If unsure, do not change it.
+
+config PPP_DEV_PRIORITY_DEBUGGING
+	bool "PPP device skb priority debugging"
+	depends on PPP
+	---help---
+	  Kernel interface /dev/ppp is used to generate PPPoE frames.
+	  This switch enables printout of their skb->priority.
+
+	  If unsure, say N.
+
 config PPP_MULTILINK
 	bool "PPP multilink support"
 	depends on PPP

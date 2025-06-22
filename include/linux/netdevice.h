@@ -139,7 +139,7 @@ static inline bool dev_xmit_complete(int rc)
  */
 
 #if defined(CONFIG_WLAN) || IS_ENABLED(CONFIG_AX25)
-# if defined(CONFIG_MAC80211_MESH)
+# if 1 || defined(CONFIG_MAC80211_MESH)
 #  define LL_MAX_HEADER 128
 # else
 #  define LL_MAX_HEADER 96
@@ -1109,6 +1109,11 @@ struct net_device {
 	const struct net_device_ops *netdev_ops;
 	const struct ethtool_ops *ethtool_ops;
 
+#ifdef CONFIG_ETHERNET_PACKET_MANGLE
+	void (*eth_mangle_rx)(struct net_device *dev, struct sk_buff *skb);
+	struct sk_buff *(*eth_mangle_tx)(struct net_device *dev, struct sk_buff *skb);
+#endif
+
 	/* Hardware header description */
 	const struct header_ops *header_ops;
 
@@ -1172,6 +1177,9 @@ struct net_device {
 	void			*ax25_ptr;	/* AX.25 specific data */
 	struct wireless_dev	*ieee80211_ptr;	/* IEEE 802.11 specific data,
 						   assign before registering */
+#ifdef CONFIG_ETHERNET_PACKET_MANGLE
+	void			*phy_ptr; /* PHY device specific data */
+#endif
 
 /*
  * Cache lines mostly used on receive path (including eth_type_trans())
@@ -1233,6 +1241,16 @@ struct net_device {
 	 * by RX queue number.  Assigned by driver.  This must only be
 	 * set if the ndo_rx_flow_steer operation is defined. */
 	struct cpu_rmap		*rx_cpu_rmap;
+#endif
+
+#ifdef CONFIG_OFFLOAD_FWD_MARK
+ /*
+  * If offload fwd mark is enabled the default hook for offload mark is set to null
+  *    and default value for mark is set to 0. Register the hook after net dev
+  * register function in the corresponding caller where its supported
+  */
+ u32 offload_fwd_mark;
+ u32 (*get_offloadmark)(u32 , struct net_device *dev);
 #endif
 
 	/* These may be needed for future network-power-down code. */
@@ -1335,6 +1353,7 @@ struct net_device {
 	int group;
 
 	struct pm_qos_request	pm_qos_req;
+
 };
 #define to_net_dev(d) container_of(d, struct net_device, dev)
 
@@ -2803,6 +2822,11 @@ static inline void netif_set_gso_max_size(struct net_device *dev,
 	dev->gso_max_size = size;
 }
 
+static inline bool netif_is_macvlan(struct net_device *dev)
+{
+	return dev->priv_flags & IFF_MACVLAN;
+}
+
 static inline bool netif_is_bond_master(struct net_device *dev)
 {
 	return dev->flags & IFF_MASTER && dev->priv_flags & IFF_BONDING;
@@ -2976,5 +3000,10 @@ do {								\
  */
 #define PTYPE_HASH_SIZE	(16)
 #define PTYPE_HASH_MASK	(PTYPE_HASH_SIZE - 1)
+
+#if (defined(CONFIG_LTQ_STAT_HELPER) || defined(CONFIG_LTQ_STAT_HELPER_MODULE))
+extern struct rtnl_link_stats64* (*dev_get_extended_stats64_fn)(struct net_device *dev,
+					     struct rtnl_link_stats64 *storage);
+#endif
 
 #endif	/* _LINUX_NETDEVICE_H */

@@ -129,8 +129,17 @@
 #include <linux/inetdevice.h>
 #include <linux/cpu_rmap.h>
 #include <linux/static_key.h>
+#if defined(CONFIG_IMQ) || defined(CONFIG_IMQ_MODULE)
+#include <linux/imq.h>
+#endif
 
 #include "net-sysfs.h"
+
+#if defined(CONFIG_LTQ_UDP_REDIRECT) || defined(CONFIG_LTQ_UDP_REDIRECT_MODULE)
+#include <net/udp.h>
+#include <linux/udp_redirect.h>
+#endif
+
 
 /* Instead of increasing this, you should create a hash table. */
 #define MAX_GRO_SKBS 8
@@ -143,6 +152,12 @@ static DEFINE_SPINLOCK(offload_lock);
 struct list_head ptype_base[PTYPE_HASH_SIZE] __read_mostly;
 struct list_head ptype_all __read_mostly;	/* Taps */
 static struct list_head offload_base __read_mostly;
+
+#ifdef CONFIG_LANTIQ_MCAST_HELPER_MODULE
+int (*mcast_helper_sig_check_update_ptr)(struct sk_buff *skb) = NULL;
+EXPORT_SYMBOL(mcast_helper_sig_check_update_ptr);
+#endif
+
 
 /*
  * The @dev_base_head list is protected by @dev_base_lock and the rtnl
@@ -168,6 +183,8 @@ EXPORT_SYMBOL(dev_base_lock);
 
 seqcount_t devnet_rename_seq;
 
+struct sk_buff *handle_ing(struct sk_buff *skb, struct packet_type **pt_prev,
+					 int *ret, struct net_device *orig_dev);
 static inline void dev_base_seq_inc(struct net *net)
 {
 	while (++net->dev_base_seq == 0);
@@ -2578,13 +2595,32 @@ int dev_hard_start_xmit(struct sk_buff *skb, struct net_device *dev,
 			}
 		}
 
+#if defined(CONFIG_IMQ) || defined(CONFIG_IMQ_MODULE)
+		if (!list_empty(&ptype_all) &&
+					!(skb->imq_flags & IMQ_F_ENQUEUE))
+#else
 		if (!list_empty(&ptype_all))
+#endif
 			dev_queue_xmit_nit(skb, dev);
 
-		skb_len = skb->len;
-		rc = ops->ndo_start_xmit(skb, dev);
-		trace_net_dev_xmit(skb, rc, dev, skb_len);
+#ifdef CONFIG_ETHERNET_PACKET_MANGLE
+		if (!dev->eth_mangle_tx ||
+		    (skb = dev->eth_mangle_tx(dev, skb)) != NULL)
+#else
+		if (1)
+#endif
+		{
+			skb_len = skb->len;
+			rc = ops->ndo_start_xmit(skb, dev);
+			trace_net_dev_xmit(skb, rc, dev, skb_len);
+		} else {
+			rc = NETDEV_TX_OK;
+		}
+		#ifdef CONFIG_LTQ_IPQOS_BRIDGE_EBT_IMQ
+		if (txq && (rc == NETDEV_TX_OK))
+		#else
 		if (rc == NETDEV_TX_OK)
+		#endif
 			txq_trans_update(txq);
 		return rc;
 	}
@@ -2599,9 +2635,19 @@ gso:
 		if (!list_empty(&ptype_all))
 			dev_queue_xmit_nit(nskb, dev);
 
-		skb_len = nskb->len;
-		rc = ops->ndo_start_xmit(nskb, dev);
-		trace_net_dev_xmit(nskb, rc, dev, skb_len);
+#ifdef CONFIG_ETHERNET_PACKET_MANGLE
+		if (!dev->eth_mangle_tx ||
+		    (nskb = dev->eth_mangle_tx(dev, nskb)) != NULL)
+#else
+		if (1)
+#endif
+		{
+			skb_len = nskb->len;
+			rc = ops->ndo_start_xmit(nskb, dev);
+			trace_net_dev_xmit(nskb, rc, dev, skb_len);
+		} else {
+			rc = NETDEV_TX_OK;
+		}
 		if (unlikely(rc != NETDEV_TX_OK)) {
 			if (rc & ~NETDEV_TX_MASK)
 				goto out_kfree_gso_skb;
@@ -2609,6 +2655,9 @@ gso:
 			skb->next = nskb;
 			return rc;
 		}
+		#ifdef CONFIG_LTQ_IPQOS_BRIDGE_EBT_IMQ
+		if (txq)
+		#endif
 		txq_trans_update(txq);
 		if (unlikely(netif_xmit_stopped(txq) && skb->next))
 			return NETDEV_TX_BUSY;
@@ -2786,6 +2835,9 @@ int dev_queue_xmit(struct sk_buff *skb)
 	struct netdev_queue *txq;
 	struct Qdisc *q;
 	int rc = -ENOMEM;
+#ifdef CONFIG_LANTIQ_MCAST_HELPER_MODULE
+	int ret=0;
+#endif
 
 	skb_reset_mac_header(skb);
 
@@ -2793,6 +2845,19 @@ int dev_queue_xmit(struct sk_buff *skb)
 	 * stops preemption for RCU.
 	 */
 	rcu_read_lock_bh();
+
+#ifdef CONFIG_LANTIQ_MCAST_HELPER_MODULE
+	if(mcast_helper_sig_check_update_ptr != NULL)
+	{
+		ret = mcast_helper_sig_check_update_ptr(skb);
+		if (ret == 1)
+		{
+			//dev_kfree_skb_any(skb);
+			//rcu_read_unlock_bh();
+			//return rc;
+		}
+	}
+#endif
 
 	skb_update_prio(skb);
 
@@ -2882,6 +2947,10 @@ static inline void ____napi_schedule(struct softnet_data *sd,
 	list_add_tail(&napi->poll_list, &sd->poll_list);
 	__raise_softirq_irqoff(NET_RX_SOFTIRQ);
 }
+
+#if defined(CONFIG_LTQ_PPA_API_SW_FASTPATH)
+extern int32_t (*ppa_hook_sw_fastpath_send_fn)(struct sk_buff *skb);
+#endif
 
 #ifdef CONFIG_RPS
 
@@ -3175,6 +3244,14 @@ int netif_rx(struct sk_buff *skb)
 	net_timestamp_check(netdev_tstamp_prequeue, skb);
 
 	trace_netif_rx(skb);
+
+#if defined(CONFIG_LTQ_PPA_API_SW_FASTPATH)
+        if(ppa_hook_sw_fastpath_send_fn!=NULL) {
+                if(ppa_hook_sw_fastpath_send_fn(skb) == 0)
+                        return NET_RX_SUCCESS;
+        }
+#endif
+
 #ifdef CONFIG_RPS
 	if (static_key_false(&rps_needed)) {
 		struct rps_dev_flow voidflow, *rflow = &voidflow;
@@ -3318,7 +3395,17 @@ static int ing_filter(struct sk_buff *skb, struct netdev_queue *rxq)
 	return result;
 }
 
-static inline struct sk_buff *handle_ing(struct sk_buff *skb,
+int check_ingress(struct sk_buff *skb)
+{
+	struct netdev_queue *rxq = rcu_dereference(skb->dev->ingress_queue);
+
+	if (!rxq || rxq->qdisc == &noop_qdisc)
+		return 1;
+	return 0;
+}
+EXPORT_SYMBOL(check_ingress);
+
+struct sk_buff *handle_ing(struct sk_buff *skb,
 					 struct packet_type **pt_prev,
 					 int *ret, struct net_device *orig_dev)
 {
@@ -3343,6 +3430,7 @@ out:
 	skb->tc_verd = 0;
 	return skb;
 }
+EXPORT_SYMBOL(handle_ing);
 #endif
 
 /**
@@ -4687,7 +4775,8 @@ int __dev_change_flags(struct net_device *dev, unsigned int flags)
 
 	dev->flags = (flags & (IFF_DEBUG | IFF_NOTRAILERS | IFF_NOARP |
 			       IFF_DYNAMIC | IFF_MULTICAST | IFF_PORTSEL |
-			       IFF_AUTOMEDIA)) |
+			       IFF_AUTOMEDIA | IFF_NOMULTIPATH | IFF_MPBACKUP |
+			       IFF_MPMASTER)) |
 		     (dev->flags & (IFF_UP | IFF_VOLATILE | IFF_PROMISC |
 				    IFF_ALLMULTI));
 
@@ -4720,6 +4809,13 @@ int __dev_change_flags(struct net_device *dev, unsigned int flags)
 		dev->gflags ^= IFF_PROMISC;
 		dev_set_promiscuity(dev, inc);
 	}
+
+	/* hack handling for MULTIPATH, interface down and up shouldn't set multipath
+	 * on only Traffic Steering should do it, this is not clean.
+	 */
+        if ((old_flags ^ flags) & IFF_UP) {     /* Bit is different  ? */
+           dev->flags |= IFF_NOMULTIPATH;
+        }
 
 	/* NOTE: order of synchronization of IFF_PROMISC and IFF_ALLMULTI
 	   is important. Some (broken) drivers set IFF_PROMISC, when
@@ -5322,6 +5418,17 @@ int register_netdevice(struct net_device *dev)
 		rollback_registered(dev);
 		dev->reg_state = NETREG_UNREGISTERED;
 	}
+#ifdef CONFIG_OFFLOAD_FWD_MARK
+ /*
+  * If offload fwd mark is enabled the default hook for offload mark is set to null
+  *    and default value for mark is set to 0. Register the hook after net dev
+  * register function in the corresponding caller where its supported
+  */
+ else {
+   dev->offload_fwd_mark = 0;
+   dev->get_offloadmark = NULL;
+ }
+#endif
 	/*
 	 *	Prevent userspace races by waiting until the network
 	 *	device is fully setup before sending notifications.
@@ -5573,6 +5680,12 @@ void netdev_stats_to_stats64(struct rtnl_link_stats64 *stats64,
 }
 EXPORT_SYMBOL(netdev_stats_to_stats64);
 
+#if (defined(CONFIG_LTQ_STAT_HELPER) || defined(CONFIG_LTQ_STAT_HELPER_MODULE))
+struct rtnl_link_stats64* (*dev_get_extended_stats64_fn)(struct net_device *dev,
+					     struct rtnl_link_stats64 *storage) = NULL;
+EXPORT_SYMBOL(dev_get_extended_stats64_fn);
+#endif
+
 /**
  *	dev_get_stats	- get network device statistics
  *	@dev: device to get statistics from
@@ -5596,6 +5709,10 @@ struct rtnl_link_stats64 *dev_get_stats(struct net_device *dev,
 	} else {
 		netdev_stats_to_stats64(storage, &dev->stats);
 	}
+#if (defined(CONFIG_LTQ_STAT_HELPER) || defined(CONFIG_LTQ_STAT_HELPER_MODULE))
+	if (dev_get_extended_stats64_fn)
+		dev_get_extended_stats64_fn(dev, storage);
+#endif
 	storage->rx_dropped += atomic_long_read(&dev->rx_dropped);
 	return storage;
 }

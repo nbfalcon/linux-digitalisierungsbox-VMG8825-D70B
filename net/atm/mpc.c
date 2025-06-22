@@ -601,6 +601,10 @@ static netdev_tx_t mpc_send_packet(struct sk_buff *skb,
 non_ip:
 	return mpc->old_ops->ndo_start_xmit(skb, dev);
 }
+#if IS_ENABLED(CONFIG_VRX318_DATAPATH) || IS_ENABLED(CONFIG_VRX518_TC) \
+	|| IS_ENABLED(CONFIG_LTQ_PPA_A1)
+extern void (*atm_hook_mpoa_setup)(struct atm_vcc *, int, int, struct net_device *);
+#endif
 
 static int atm_mpoa_vcc_attach(struct atm_vcc *vcc, void __user *arg)
 {
@@ -644,7 +648,11 @@ static int atm_mpoa_vcc_attach(struct atm_vcc *vcc, void __user *arg)
 
 	vcc->proto_data = mpc->dev;
 	vcc->push = mpc_push;
-
+#if IS_ENABLED(CONFIG_VRX318_DATAPATH) || IS_ENABLED(CONFIG_VRX518_TC) \
+	|| IS_ENABLED(CONFIG_LTQ_PPA_A1)
+	if (atm_hook_mpoa_setup) /* IPoA, LLC */
+		atm_hook_mpoa_setup(vcc, 3, 1, mpc->dev);
+#endif
 	return 0;
 }
 

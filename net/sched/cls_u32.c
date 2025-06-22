@@ -59,6 +59,10 @@ struct tc_u_knode {
 #ifdef CONFIG_CLS_U32_MARK
 	struct tc_u32_mark	mark;
 #endif
+#ifdef CONFIG_CLS_U32_EXTMARK
+	struct tc_u32_mark	extmark;
+#endif
+
 	struct tc_u32_sel	sel;
 };
 
@@ -132,6 +136,14 @@ next_knode:
 		}
 #endif
 
+#ifdef CONFIG_CLS_U32_EXTMARK
+		if ((skb->extmark & n->extmark.mask) != n->extmark.val) {
+			n = n->next;
+			goto next_knode;
+		} else {
+			n->extmark.success++;
+		}
+#endif
 		for (i = n->sel.nkeys; i > 0; i--, key++) {
 			int toff = off + key->off + (off2 & key->offmask);
 			__be32 *data, hdata;
@@ -486,6 +498,9 @@ static const struct nla_policy u32_policy[TCA_U32_MAX + 1] = {
 	[TCA_U32_SEL]		= { .len = sizeof(struct tc_u32_sel) },
 	[TCA_U32_INDEV]		= { .type = NLA_STRING, .len = IFNAMSIZ },
 	[TCA_U32_MARK]		= { .len = sizeof(struct tc_u32_mark) },
+#ifdef CONFIG_CLS_U32_EXTMARK
+	[TCA_U32_EXTMARK]		= { .len = sizeof(struct tc_u32_mark) },
+#endif
 };
 
 static int u32_set_parms(struct net *net, struct tcf_proto *tp,
@@ -657,6 +672,16 @@ static int u32_change(struct net *net, struct sk_buff *in_skb,
 	}
 #endif
 
+#ifdef CONFIG_CLS_U32_EXTMARK
+	if (tb[TCA_U32_EXTMARK]) {
+		struct tc_u32_mark *extmark;
+
+		extmark = nla_data(tb[TCA_U32_EXTMARK]);
+		memcpy(&n->extmark, extmark, sizeof(struct tc_u32_mark));
+		n->extmark.success = 0;
+	}
+#endif
+
 	err = u32_set_parms(net, tp, base, ht, n, tb, tca[TCA_RATE]);
 	if (err == 0) {
 		struct tc_u_knode **ins;
@@ -756,6 +781,11 @@ static int u32_dump(struct tcf_proto *tp, unsigned long fh,
 #ifdef CONFIG_CLS_U32_MARK
 		if ((n->mark.val || n->mark.mask) &&
 		    nla_put(skb, TCA_U32_MARK, sizeof(n->mark), &n->mark))
+			goto nla_put_failure;
+#endif
+#ifdef CONFIG_CLS_U32_EXTMARK
+		if ((n->extmark.val || n->extmark.mask) &&
+		    nla_put(skb, TCA_U32_EXTMARK, sizeof(n->extmark), &n->extmark))
 			goto nla_put_failure;
 #endif
 

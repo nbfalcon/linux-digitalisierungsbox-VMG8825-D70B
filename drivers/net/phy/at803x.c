@@ -16,6 +16,7 @@
 #include <linux/string.h>
 #include <linux/netdevice.h>
 #include <linux/etherdevice.h>
+#include <linux/mdio.h>
 
 #define AT803X_INTR_ENABLE			0x12
 #define AT803X_INTR_STATUS			0x13
@@ -24,6 +25,7 @@
 #define AT803X_LOC_MAC_ADDR_0_15_OFFSET		0x804C
 #define AT803X_LOC_MAC_ADDR_16_31_OFFSET	0x804B
 #define AT803X_LOC_MAC_ADDR_32_47_OFFSET	0x804A
+#define AT803X_EEE_ADV				0x3C
 #define AT803X_MMD_ACCESS_CONTROL		0x0D
 #define AT803X_MMD_ACCESS_CONTROL_DATA		0x0E
 #define AT803X_FUNC_DATA			0x4003
@@ -105,6 +107,10 @@ static int at803x_config_init(struct phy_device *phydev)
 	status = phy_write(phydev, AT803X_INTR_ENABLE, AT803X_WOL_ENABLE);
 	status = phy_read(phydev, AT803X_INTR_STATUS);
 
+	/* Don't advertize EEE */
+	phy_write_mmd_indirect(phydev, AT803X_EEE_ADV, MDIO_MMD_AN,
+		phydev->addr, 0);
+
 	return 0;
 }
 
@@ -138,6 +144,21 @@ static struct phy_driver at8030_driver = {
 	},
 };
 
+/* ATHEROS 8031 */
+static struct phy_driver at8031_driver = {
+	.phy_id		= 0x004dd074,
+	.name		= "Atheros 8031 ethernet",
+	.phy_id_mask	= 0xffffffef,
+	.config_init	= at803x_config_init,
+	.features	= PHY_GBIT_FEATURES,
+	.flags		= PHY_HAS_INTERRUPT,
+	.config_aneg	= &genphy_config_aneg,
+	.read_status	= &genphy_read_status,
+	.driver		= {
+		.owner = THIS_MODULE,
+	},
+};
+
 static int __init atheros_init(void)
 {
 	int ret;
@@ -150,8 +171,14 @@ static int __init atheros_init(void)
 	if (ret)
 		goto err2;
 
+	ret = phy_driver_register(&at8031_driver);
+	if (ret)
+		goto err3;
+
 	return 0;
 
+err3:
+	phy_driver_unregister(&at8030_driver);
 err2:
 	phy_driver_unregister(&at8035_driver);
 err1:
@@ -162,6 +189,7 @@ static void __exit atheros_exit(void)
 {
 	phy_driver_unregister(&at8035_driver);
 	phy_driver_unregister(&at8030_driver);
+	phy_driver_unregister(&at8031_driver);
 }
 
 module_init(atheros_init);
@@ -169,6 +197,7 @@ module_exit(atheros_exit);
 
 static struct mdio_device_id __maybe_unused atheros_tbl[] = {
 	{ 0x004dd076, 0xffffffef },
+	{ 0x004dd074, 0xffffffef },
 	{ 0x004dd072, 0xffffffef },
 	{ }
 };

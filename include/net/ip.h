@@ -283,6 +283,12 @@ static inline void ip_select_ident(struct sk_buff *skb, struct sock *sk)
 	ip_select_ident_segs(skb, sk, 1);
 }
 
+static inline __wsum inet_compute_pseudo(struct sk_buff *skb, int proto)
+{
+	return csum_tcpudp_nofold(ip_hdr(skb)->saddr, ip_hdr(skb)->daddr,
+				  skb->len, proto, 0);
+}
+
 /*
  *	Map a multicast IP onto multicast MAC for type ethernet.
  */
@@ -416,8 +422,9 @@ int ip_frag_nqueues(struct net *net);
 /*
  *	Functions provided by ip_forward.c
  */
- 
+
 extern int ip_forward(struct sk_buff *skb);
+extern int sysctl_ip_forward_set_tos2priority;
  
 /*
  *	Functions provided by ip_options.c

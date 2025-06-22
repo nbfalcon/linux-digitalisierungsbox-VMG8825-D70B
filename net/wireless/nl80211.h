@@ -70,8 +70,9 @@ int nl80211_send_mgmt(struct cfg80211_registered_device *rdev,
 
 void
 nl80211_radar_notify(struct cfg80211_registered_device *rdev,
-		     struct cfg80211_chan_def *chandef,
+		     const struct cfg80211_chan_def *chandef,
 		     enum nl80211_radar_event event,
-		     struct net_device *netdev, gfp_t gfp);
+		     struct net_device *netdev,
+		     u8 radar_bit_map, gfp_t gfp);
 
 #endif /* __NET_WIRELESS_NL80211_H */

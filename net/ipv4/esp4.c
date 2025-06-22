@@ -17,16 +17,103 @@
 #include <net/icmp.h>
 #include <net/protocol.h>
 #include <net/udp.h>
+#include <crypto/ltq_ipsec_ins.h>
 
+#if 0
+#define EIP97_DEBUG_INPUT 1
+#define EIP97_DEBUG_OUTPUT 1
+//define to enable debug
+#endif
 struct esp_skb_cb {
 	struct xfrm_skb_cb xfrm;
 	void *tmp;
 };
 
+#if defined (EIP97_DEBUG_OUTPUT) || defined (EIP97_DEBUG_INPUT)
+static void dump_skb_data(u32 len, const char *pData){
+	int i;
+	for(i = 0; i < len; ++i){
+		printk("%2.2x ",(u8)(pData[i]));
+		if (i % 16 == 15)
+			printk("\n");
+	}
+	printk("\n");
+}
+static void dump_skb(struct sk_buff *skb)
+{
+	int elt;
+	struct sk_buff *skb1, **skb_p;
+	printk("======================\n<%s> skb:%x\n"
+	"skb->data_len:%d  headlen:%d skb->len:%d \n"
+	"nr_frags:%d\n Head:%x tail:%x end:%x \nHeadroom:%d tailroom:%d \n"
+	"Data pointer:%x network_header:%x transport_header:%x\n"
+	"network_offset:%x transport_offset:%x\n ",__FUNCTION__, skb,
+	skb->data_len, skb->hdr_len, skb->len, skb_shinfo(skb)->nr_frags,
+	skb->head, skb->tail, skb->end, skb_headroom(skb), skb_tailroom(skb),
+	skb->data, skb_network_header(skb),skb_transport_header(skb),
+	skb_network_offset(skb),skb_transport_offset(skb));
+	elt = 1;
+	skb_p = &skb_shinfo(skb)->frag_list;
+	while ((skb1 = *skb_p) != NULL) {
+		printk("<%s> ++++ Frags:[%d] +++++\n"
+		"skb->data_len:%d  headlen:%d skb->len:%d \n Head:%x tail:%x\n"
+		"Data pointer:%x network_header:%x transport_header:%x\n"
+		"network_offset:%x transport_offset:%x\n",__FUNCTION__, elt,
+		skb->data_len, skb->hdr_len, skb->len, skb->head, skb->tail,
+		skb->data, skb_network_header(skb),skb_transport_header(skb),
+		skb_network_offset(skb),skb_transport_offset(skb));
+		elt++;
+		skb_p = &skb1->next;
+	}
+	printk("Number of Frags: %d\n=====================\n", elt);
+}
+static inline esp_dbg_print_ip(const struct iphdr *iph){
+		u32 saddr, daddr;
+		saddr = ntohl(iph->saddr);
+		daddr = ntohl(iph->daddr);
+		printk(KERN_INFO "SRC IP: %pI4h\nDST IP: %pI4h\n", &saddr,&daddr);
+}
+
+static inline esp_dbg_dump_skb(const struct sk_buff *skb,
+				u32 len,
+				const char* dataPtr,
+				int line,
+				const char* func){
+	printk("<%s> : line %d\n",func,line);
+	dump_skb(skb);
+	dump_skb_data(len, dataPtr);
+}
+#define esp_dbg_input_printip esp_dbg_print_ip
+#else
+#define esp_dbg_input_printip
+#endif
+
+
+#ifdef EIP97_DEBUG_OUTPUT
+#define esp_output_dbg printk
+#define esp_dbg_output_dump_skb(skb,len,dataPtr) esp_dbg_dump_skb(skb,len,dataPtr,__LINE__,__func__)
+#else
+#define esp_output_dbg
+#define esp_dbg_output_dump_skb(skb,len,dataPtr)
+#endif
+
+#ifdef EIP97_DEBUG_INPUT
+#define esp_input_dbg printk
+#define esp_dbg_input_dump_skb(skb,len,dataPtr) esp_dbg_dump_skb(skb,len,dataPtr,__LINE__,__func__)
+#else
+#define esp_input_dbg
+#define esp_dbg_input_dump_skb(skb,len,dataPtr)
+#endif
+
 #define ESP_SKB_CB(__skb) ((struct esp_skb_cb *)&((__skb)->cb[0]))
 
 static u32 esp4_get_mtu(struct xfrm_state *x, int mtu);
 
+static inline void set_noacceleration(struct sk_buff* skb){
+#ifdef CONFIG_NETWORK_EXTMARK
+	SET_DATA_FROM_MARK_OPT(skb->extmark, ACCELSEL_MASK, ACCELSEL_START_BIT_POS, ACCELSEL_NO_OF_BITS);
+#endif
+}
 /*
  * Allocate an AEAD request structure with extra space for SG and IV.
  *
@@ -105,14 +192,84 @@ static inline struct scatterlist *esp_givreq_sg(
 			     __alignof__(struct scatterlist));
 }
 
+
+
 static void esp_output_done(struct crypto_async_request *base, int err)
 {
 	struct sk_buff *skb = base->data;
 
 	kfree(ESP_SKB_CB(skb)->tmp);
+
 	xfrm_output_resume(skb, err);
 }
 
+#ifdef CONFIG_LTQ_PPA_MPE_IP97
+static void esp_output_done_fastpath(struct ltq_ipsec_complete *done)
+{
+	struct sk_buff *skb = (struct sk_buff *)(done->data);
+	esp_output_dbg("<%s> skb->len:%d done->ret_pkt_len:%d done->err:%d\n",
+			__FUNCTION__,skb->len, done->ret_pkt_len, done->err);
+	skb->len = done->ret_pkt_len;
+
+	skb->data = skb_transport_header(skb);
+	skb->tail = skb->data + skb->len;
+
+	esp_output_dbg("<%s> Packet reply from engine %x\n",__FUNCTION__,skb);
+	esp_dbg_output_dump_skb(skb, skb->len, skb->data);
+	skb_push(skb, -skb_network_offset(skb));
+
+	esp_output_dbg("<%s>Packet reply from engine after push%x\n",__FUNCTION__,skb);
+	esp_dbg_output_dump_skb(skb, skb->len, skb->data);
+	xfrm_output_resume(skb, done->err);
+}
+
+static int esp_output(struct xfrm_state *x, struct sk_buff *skb)
+{
+
+	int32_t err;
+	int32_t trailer_len=0;
+	uint32_t iv_len = 0, icv_len = 0, blk_size = 0;
+	struct sk_buff *trailer;
+	uint16_t nexthdr;
+
+	if(x->props.mode == XFRM_MODE_TRANSPORT){
+		set_noacceleration(skb);
+	}
+	ltq_get_length_params(x->id.spi, &iv_len, &icv_len, &blk_size);
+	trailer_len = icv_len + blk_size ;
+
+	esp_output_dbg("<%s> IV Len:[%d] ICV Len:[%d] Blk Size:[%d] \n",__FUNCTION__,iv_len,icv_len,blk_size);
+	esp_dbg_output_dump_skb(skb, skb->len, skb->data);
+
+	err = skb_cow_data(skb, trailer_len, &trailer);
+	if (err < 0)
+		goto error;
+
+	skb_linearize(skb);
+
+	nexthdr = ip_hdr(skb)->protocol;
+	ip_hdr(skb)->protocol = IPPROTO_ESP;
+
+	err = ltq_ipsec_enc(x->id.spi, nexthdr, skb->data, skb_transport_header(skb), esp_output_done_fastpath, skb->len, skb);
+	if (err == -EINPROGRESS)
+		goto error;
+
+	if (err == -EBUSY)
+		err = NET_XMIT_DROP;
+
+	if(err > 0) {
+		skb->data = skb_transport_header(skb);
+		skb->len = err;
+		skb->tail = skb->data + skb->len;
+		skb_push(skb, -skb_network_offset(skb));
+		return 0;
+	}
+
+error:
+	return err;
+}
+
+#else
 static int esp_output(struct xfrm_state *x, struct sk_buff *skb)
 {
 	int err;
@@ -138,11 +295,9 @@ static int esp_output(struct xfrm_state *x, struct sk_buff *skb)
 	__be32 *seqhi;
 
 	/* skb is pure payload to encrypt */
-
 	esp = x->data;
 	aead = esp->aead;
 	alen = crypto_aead_authsize(aead);
-
 	tfclen = 0;
 	if (x->tfcpad) {
 		struct xfrm_dst *dst = (struct xfrm_dst *)skb_dst(skb);
@@ -203,7 +358,6 @@ static int esp_output(struct xfrm_state *x, struct sk_buff *skb)
 	skb_push(skb, -skb_network_offset(skb));
 	esph = ip_esp_hdr(skb);
 	*skb_mac_header(skb) = IPPROTO_ESP;
-
 	/* this is non-NULL only with UDP Encapsulation */
 	if (x->encap) {
 		struct xfrm_encap_tmpl *encap = x->encap;
@@ -263,6 +417,7 @@ static int esp_output(struct xfrm_state *x, struct sk_buff *skb)
 			      XFRM_SKB_CB(skb)->seq.output.low);
 
 	ESP_SKB_CB(skb)->tmp = tmp;
+
 	err = crypto_aead_givencrypt(req);
 	if (err == -EINPROGRESS)
 		goto error;
@@ -275,6 +430,7 @@ static int esp_output(struct xfrm_state *x, struct sk_buff *skb)
 error:
 	return err;
 }
+#endif
 
 static int esp_input_done2(struct sk_buff *skb, int err)
 {
@@ -350,13 +506,10 @@ static int esp_input_done2(struct sk_buff *skb, int err)
 		skb_reset_transport_header(skb);
 	else
 		skb_set_transport_header(skb, -ihl);
-
 	err = nexthdr[1];
-
 	/* RFC4303: Drop dummy packets without any error */
 	if (err == IPPROTO_NONE)
 		err = -EINVAL;
-
 out:
 	return err;
 }
@@ -368,6 +521,66 @@ static void esp_input_done(struct crypto_async_request *base, int err)
 	xfrm_input_resume(skb, esp_input_done2(skb, err));
 }
 
+
+
+#ifdef CONFIG_LTQ_PPA_MPE_IP97
+static void esp_input_done_fastpath(struct ltq_ipsec_complete *done)
+{
+	int ihl;
+	struct iphdr *iph;
+	struct sk_buff *skb = (struct sk_buff *)(done->data);
+
+	esp_input_dbg("<%s> skb->len:%d done->ret_pkt_len:%d done->err:%d\n",
+			__FUNCTION__,skb->len, done->ret_pkt_len, done->err);
+
+	skb->len = done->ret_pkt_len;
+	iph = ip_hdr(skb);
+	ihl = iph->ihl * 4;
+
+	esp_dbg_input_printip(iph);
+	esp_input_dbg("IP total len=%d ihl=%d nexthdr=%d\n",iph->tot_len, ihl, done->nexthdr);
+
+	skb->transport_header = skb->network_header = skb->data  - ihl;
+	skb->tail = skb->data  + skb->len;
+
+	esp_dbg_input_dump_skb(skb, skb->len, skb->data);
+	xfrm_input_resume(skb, done->nexthdr);
+}
+
+
+static int esp_input(struct xfrm_state *x, struct sk_buff *skb)
+{
+	int32_t err;
+	struct sk_buff *trailer;
+
+	if(x->props.mode == XFRM_MODE_TRANSPORT){
+		set_noacceleration(skb);
+	}
+
+	esp_dbg_input_dump_skb(skb, skb->len, skb->data);
+	err = skb_cow_data(skb, 0, &trailer);
+	if (err < 0)
+		goto error;
+
+	skb_linearize(skb);
+
+	err = ltq_ipsec_dec(x->id.spi, skb->data, skb->data, esp_input_done_fastpath, skb->len, skb);
+
+	if (err == -EINPROGRESS)
+		goto error;
+
+	if(err > 0)
+	{
+		skb->len = err;
+		skb->tail = skb->data  + skb->len;
+		return 0;
+	}
+
+error:
+	return err;
+}
+
+#else
 /*
  * Note: detecting truncated vs. non-truncated authentication data is very
  * expensive, so we only support truncated data, which is the recommended
@@ -380,6 +593,7 @@ static int esp_input(struct xfrm_state *x, struct sk_buff *skb)
 	struct crypto_aead *aead = esp->aead;
 	struct aead_request *req;
 	struct sk_buff *trailer;
+
 	int elen = skb->len - sizeof(*esph) - crypto_aead_ivsize(aead);
 	int nfrags;
 	int assoclen;
@@ -448,14 +662,15 @@ static int esp_input(struct xfrm_state *x, struct sk_buff *skb)
 	aead_request_set_assoc(req, asg, assoclen);
 
 	err = crypto_aead_decrypt(req);
+
 	if (err == -EINPROGRESS)
 		goto out;
 
 	err = esp_input_done2(skb, err);
-
 out:
 	return err;
 }
+#endif
 
 static u32 esp4_get_mtu(struct xfrm_state *x, int mtu)
 {

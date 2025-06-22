@@ -438,6 +438,14 @@ config REGULATOR_TPS6524X
 	  serial interface currently supported on the sequencer serial
 	  port controller.
 
+config REGULATOR_TPS65273
+    tristate "TI TPS65273 Power regulators"
+    depends on I2C
+    help
+      This driver supports TPS65273 voltage regulator chips. TPS65273
+      provides dual synchronous step-down converters with I2C controlled
+      VID and current sharing.
+
 config REGULATOR_TPS6586X
 	tristate "TI TPS6586X Power regulators"
 	depends on MFD_TPS6586X

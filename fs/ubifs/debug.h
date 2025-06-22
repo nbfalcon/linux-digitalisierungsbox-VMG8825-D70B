@@ -127,6 +127,7 @@ struct ubifs_debug_info {
 	struct dentry *dfs_chk_fs;
 	struct dentry *dfs_tst_rcvry;
 	struct dentry *dfs_ro_error;
+	struct dentry *dfs_ro_mode_sim;
 };
 
 /**

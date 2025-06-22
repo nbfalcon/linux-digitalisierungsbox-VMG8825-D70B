@@ -27,6 +27,10 @@
 
 #include "br_private.h"
 
+#ifdef CONFIG_LTQ_ETH_XRX500
+#define LTQ_PMAC_HDR_LEN 8
+#endif
+
 /*
  * Determine initial path cost based on speed.
  * using recommendations from 802.1d standard
@@ -131,6 +135,10 @@ static void del_nbp(struct net_bridge_port *p)
 	struct net_bridge *br = p->br;
 	struct net_device *dev = p->dev;
 
+#ifdef CONFIG_LTQ_MCAST_SNOOPING
+	br_mcast_port_cleanup(p);
+#endif
+
 	sysfs_remove_link(br->ifobj, p->dev->name);
 
 	dev_set_promiscuity(dev, -1);
@@ -225,6 +233,13 @@ static struct net_bridge_port *new_nbp(struct net_bridge *br,
 	p->port_no = index;
 	p->flags = 0;
 	br_init_port(p);
+
+#ifdef CONFIG_LTQ_MCAST_SNOOPING
+	br_mcast_port_init(p);
+	spin_lock_init(&p->mghash_lock);
+#endif
+
+
 	p->state = BR_STATE_DISABLED;
 	br_stp_port_timer_init(p);
 	br_multicast_add_port(p);
@@ -245,6 +260,9 @@ int br_add_bridge(struct net *net, const char *name)
 
 	dev_net_set(dev, net);
 	dev->rtnl_link_ops = &br_link_ops;
+#ifdef CONFIG_LTQ_ETH_XRX500
+	dev->needed_headroom = LTQ_PMAC_HDR_LEN;
+#endif
 
 	res = register_netdev(dev);
 	if (res)
@@ -376,11 +394,25 @@ int br_add_if(struct net_bridge *br, struct net_device *dev)
 	if (err)
 		goto err5;
 
+/*get offload mark through hook to query whether dev has
+	stack offload capability*/
+#ifdef CONFIG_OFFLOAD_FWD_MARK
+   if(dev->get_offloadmark != NULL)
+     dev->offload_fwd_mark = dev->get_offloadmark((u32)br->dev,dev);
+	/*copy it to the bridge port also*/
+	 p->offload_fwd_mark = dev->offload_fwd_mark;
+#endif
 	dev->priv_flags |= IFF_BRIDGE_PORT;
 
 	dev_disable_lro(dev);
 
 	list_add_rcu(&p->list, &br->port_list);
+
+/*Indivisual device should set it, not part of bridge
+retain the SG flag at bridge to support the devices with SG*/
+/*	dev->features |= (NETIF_F_SOFT_FEATURES | NETIF_F_SG);*/
+
+	br->dev->features |= (NETIF_F_SOFT_FEATURES | NETIF_F_SG);
 
 	netdev_update_features(br->dev);
 
@@ -403,6 +435,7 @@ int br_add_if(struct net_bridge *br, struct net_device *dev)
 		netdev_err(dev, "failed insert local address bridge forwarding table\n");
 
 	kobject_uevent(&p->kobj, KOBJ_ADD);
+
 
 	return 0;
 
@@ -447,6 +480,14 @@ int br_del_if(struct net_bridge *br, struct net_device *dev)
 		call_netdevice_notifiers(NETDEV_CHANGEADDR, br->dev);
 
 	netdev_update_features(br->dev);
+
+#ifdef CONFIG_LTQ_MCAST_SNOOPING
+      br_ifinfo_notify(RTM_DELLINK, p);
+#endif
+/*reset it irrespective of the hook defined or not */
+#ifdef CONFIG_OFFLOAD_FWD_MARK
+		dev->offload_fwd_mark = 0;
+#endif
 
 	return 0;
 }

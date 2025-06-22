@@ -244,6 +244,8 @@ int cpufreq_governor_dbs(struct cpufreq_policy *policy,
 		dbs_data = cdata->gdbs_data;
 
 	WARN_ON(!dbs_data && (event != CPUFREQ_GOV_POLICY_INIT));
+	if (!dbs_data && (event != CPUFREQ_GOV_POLICY_INIT))
+		return -ENOMEM;
 
 	switch (event) {
 	case CPUFREQ_GOV_POLICY_INIT:
@@ -310,9 +312,11 @@ int cpufreq_governor_dbs(struct cpufreq_policy *policy,
 
 			if ((dbs_data->cdata->governor == GOV_CONSERVATIVE) &&
 				(policy->governor->initialized == 1)) {
-				struct cs_ops *cs_ops = dbs_data->cdata->gov_ops;
+				struct cs_ops *cs_ops =
+						dbs_data->cdata->gov_ops;
 
-				cpufreq_unregister_notifier(cs_ops->notifier_block,
+				cpufreq_unregister_notifier(
+						cs_ops->notifier_block,
 						CPUFREQ_TRANSITION_NOTIFIER);
 			}
 

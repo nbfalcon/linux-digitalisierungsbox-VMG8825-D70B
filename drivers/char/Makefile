@@ -1,7 +1,7 @@
 #
 # Makefile for the kernel character device drivers.
 #
-
+obj-$(CONFIG_CPULOAD)		+= cpuload.o
 obj-y				+= mem.o random.o
 obj-$(CONFIG_TTY_PRINTK)	+= ttyprintk.o
 obj-y				+= misc.o
@@ -62,3 +62,17 @@ obj-$(CONFIG_JS_RTC)		+= js-rtc.o
 js-rtc-y = rtc.o
 
 obj-$(CONFIG_TILE_SROM)		+= tile-srom.o
+
+obj-$(CONFIG_LTQ_VOIP_TIMER)     += ltq_voip_timer/
+
+obj-$(CONFIG_LTQ_TEMP_SENSOR)             += ts-xway.o
+
+obj-$(CONFIG_LTQ_MPS2)+= ltq_mps2/
+obj-$(CONFIG_LTQ_ICC)+= ltq_icc/
+
+obj-$(CONFIG_LTQ_SYSTEM_RESET)		+= ltq_reset/
+ifeq ($(CONFIG_SOC_GRX500_BOOTCORE),y)
+obj-$(CONFIG_LTQ_RCU)		+= ltq_reset/ltq_rcu/
+endif
+
+obj-$(CONFIG_LTQ_PMINGI)+= pmi-ngi.o

@@ -1653,6 +1653,18 @@ static struct rtnl_link_ops ip6gre_tap_ops __read_mostly = {
 	.fill_info	= ip6gre_fill_info,
 };
 
+#if defined(CONFIG_LTQ_PPA_API) || defined(CONFIG_LTQ_PPA_API_MODULE)
+extern uint32_t (*ppa_is_ipv6_gretap_fn)(struct net_device *dev);
+static uint32_t ppa_is_ipv6_gretap(struct net_device *dev)
+{
+
+  if( dev->netdev_ops == (&ip6gre_tap_netdev_ops) )
+    return 1;
+
+  return 0;
+}
+#endif
+
 /*
  *	And now the modules code and kernel interface.
  */
@@ -1681,6 +1693,10 @@ static int __init ip6gre_init(void)
 	if (err < 0)
 		goto tap_ops_failed;
 
+#if defined(CONFIG_LTQ_PPA_API) || defined(CONFIG_LTQ_PPA_API_MODULE)
+  ppa_is_ipv6_gretap_fn = ppa_is_ipv6_gretap;
+#endif
+
 out:
 	return err;
 
@@ -1695,6 +1711,9 @@ add_proto_failed:
 
 static void __exit ip6gre_fini(void)
 {
+#if defined(CONFIG_LTQ_PPA_API) || defined(CONFIG_LTQ_PPA_API_MODULE)
+  ppa_is_ipv6_gretap_fn = NULL;
+#endif
 	rtnl_link_unregister(&ip6gre_tap_ops);
 	rtnl_link_unregister(&ip6gre_link_ops);
 	inet6_del_protocol(&ip6gre_protocol, IPPROTO_GRE);

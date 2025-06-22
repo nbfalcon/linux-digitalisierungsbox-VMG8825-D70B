@@ -173,6 +173,13 @@ void br_ifinfo_notify(int event, struct net_bridge_port *port)
 	if (!port)
 		return;
 
+/* crash observed during br-lan bring down/up
+ * sometimes port->dev received as null,same passed to
+ * br_fill_ifinfo.
+*/
+	if (!port->dev)
+		return;
+
 	net = dev_net(port->dev);
 	br_debug(port->br, "port %u(%s) event %d\n",
 		 (unsigned int)port->port_no, port->dev->name, event);

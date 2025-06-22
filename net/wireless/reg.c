@@ -119,17 +119,19 @@ static inline void assert_reg_lock(void)
 	lockdep_assert_held(&reg_mutex);
 }
 
-static const struct ieee80211_regdomain *get_cfg80211_regdom(void)
+const struct ieee80211_regdomain *get_cfg80211_regdom(void)
 {
 	return rcu_dereference_protected(cfg80211_regdomain,
 					 lockdep_is_held(&reg_mutex));
 }
+EXPORT_SYMBOL(get_cfg80211_regdom);
 
-static const struct ieee80211_regdomain *get_wiphy_regdom(struct wiphy *wiphy)
+const struct ieee80211_regdomain *get_wiphy_regdom(struct wiphy *wiphy)
 {
 	return rcu_dereference_protected(wiphy->regd,
 					 lockdep_is_held(&reg_mutex));
 }
+EXPORT_SYMBOL(get_wiphy_regdom);
 
 static void rcu_free_regdom(const struct ieee80211_regdomain *r)
 {
@@ -1387,8 +1389,9 @@ get_reg_request_treatment(struct wiphy *wiphy,
 		if (reg_request_cell_base(lr))
 			return REG_REQ_IGNORE;
 
+		/* Don't do intersection between mac80211 and cfg80211 regdom */
 		if (lr->initiator == NL80211_REGDOM_SET_BY_COUNTRY_IE)
-			return REG_REQ_INTERSECT;
+			return REG_REQ_OK;
 		/*
 		 * If the user knows better the user should set the regdom
 		 * to their country before the IE is picked up
@@ -1457,7 +1460,6 @@ __regulatory_hint(struct wiphy *wiphy,
 	struct regulatory_request *lr;
 
 	treatment = get_reg_request_treatment(wiphy, pending_request);
-
 	switch (treatment) {
 	case REG_REQ_INTERSECT:
 		if (pending_request->initiator ==
