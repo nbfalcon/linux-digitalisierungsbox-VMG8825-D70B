@@ -18,8 +18,7 @@
 /*
  * deal with unrepresentable constant logarithms
  */
-extern __attribute__((const, noreturn))
-int ____ilog2_NaN(void);
+static inline int ____ilog2_NaN(void) { return -1; /* FIXME: this is horrible */ }
 
 /*
  * non-constant log of base 2 calculators
