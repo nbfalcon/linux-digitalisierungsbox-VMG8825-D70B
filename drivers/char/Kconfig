@@ -635,7 +635,7 @@ config LTQ_DSL_CPE_MEI_VRX
 
 config  LTQ_VOIP_TIMER
 	tristate "VoIP Timer Driver"
-	default m
+	default n
 	---help---
 		Timer Driver used by ifxsip
 config LTQ_TEMP_SENSOR
