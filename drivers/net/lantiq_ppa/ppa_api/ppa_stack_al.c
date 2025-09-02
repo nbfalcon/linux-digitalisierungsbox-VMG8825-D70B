@@ -2352,6 +2352,7 @@ void ppa_si_meminfo(PPA_SYSINFO *sysinfo)
 #ifdef CONFIG_SWAP
 void ppa_si_swapinfo(PPA_SYSINFO *sysinfo)
 {
+	void si_swapinfo(PPA_SYSINFO *val);
 	return si_swapinfo(sysinfo);
 }
 
