@@ -2651,6 +2651,8 @@ config BOOT_RAW
 	 If unsure, say N.
 
 
+config BUILTIN_DTB
+	bool
 
 endmenu
 
