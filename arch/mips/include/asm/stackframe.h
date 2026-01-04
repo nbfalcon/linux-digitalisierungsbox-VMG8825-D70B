@@ -166,6 +166,29 @@
 		.set	noreorder
 		bltz	k0, 8f
 		 move	k1, sp
+#ifdef CONFIG_CPU_RPS_WORKAROUNDS
+		/*
+		 * The Return Prediction Stack (RPS) can be manipulated by user
+		 * mode (within the range of addresses userland can execute
+		 * from), but on some MIPS cores (interAptiv) it doesn't get
+		 * flushed when exceptions are taken. With EVA, user mode can
+		 * execute from virtual addresses which may be sensitive IO
+		 * regions in kernel mode.
+		 *
+		 * In some cases the kernel will set the return address to
+		 * ret_from_*, and jr to the exception handler. That sequence
+		 * isn't recognised as a function call (it looks more like a
+		 * tail call), so if nested calls don't evict the last user
+		 * address in the RPS, it will mispredict the return, and may
+		 * fetch from the user controlled address.
+		 *
+		 * We can flush the RPS by turning it on and off (Config7.RPS),
+		 * or by writing to EntryHi. We do the latter here on entry from
+		 * user mode as it should be harmless on other cores.
+		 */
+		MFC0	k0, CP0_ENTRYHI
+		MTC0	k0, CP0_ENTRYHI
+#endif
 		.set	reorder
 		/* Called from user mode, new stack. */
 		get_saved_sp

@@ -25,6 +25,10 @@
 
 static char mips_machine_name[64] = "Unknown";
 
+#ifdef CONFIG_SOC_XWAY
+unsigned long physical_memsize = 0;
+#endif
+
 __init void mips_set_machine_name(const char *name)
 {
 	if (name == NULL)
@@ -49,6 +53,10 @@ int __init early_init_dt_scan_memory_arch(unsigned long node,
 
 void __init early_init_dt_add_memory_arch(u64 base, u64 size)
 {
+#ifdef CONFIG_SOC_XWAY
+	physical_memsize = size;
+	printk ("adding memory size:%d from DT\n", (unsigned int)physical_memsize);
+#endif
 	return add_memory_region(base, size, BOOT_MEM_RAM);
 }
 
@@ -61,9 +69,8 @@ void * __init early_init_dt_alloc_memory_arch(u64 size, u64 align)
 void __init early_init_dt_setup_initrd_arch(unsigned long start,
 					    unsigned long end)
 {
-	initrd_start = (unsigned long)__va(start);
-	initrd_end = (unsigned long)__va(end);
-	initrd_below_start_ok = 1;
+	initrd_start = start;
+	initrd_end = end;
 }
 #endif
 
@@ -106,8 +113,6 @@ void __init __dt_setup_arch(struct boot_param_header *bph)
 
 		return;
 	}
-
-	initial_boot_params = bph;
 
 	early_init_devtree(initial_boot_params);
 }
